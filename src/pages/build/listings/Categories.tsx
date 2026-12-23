@@ -1,325 +1,152 @@
-import React, { useMemo, useState } from "react";
+import { useState } from "react";
+import { Check, Pencil, Plus, Trash2, X } from "lucide-react";
 import {
   useCategoriesList,
   useCreateCategory,
   useRenameCategory,
   useDeleteCategory,
 } from "../../../hooks/useCategories";
-import { Modal } from "../../../components/common/Modal";
 import { ConfirmDialog } from "../../../components/common/ConfirmDialog";
-
-type SectionCardProps = {
-  title: string;
-  subtitle?: string;
-  children: React.ReactNode;
-};
-const SectionCard: React.FC<SectionCardProps> = ({
-  title,
-  subtitle,
-  children,
-}) => (
-  <div className="section-card">
-    <div>
-      <h2 className="text-xl font-semibold text-bg-main">{title}</h2>
-      {subtitle ? (
-        <p className="text-sm text-gray-500 mt-1">{subtitle}</p>
-      ) : null}
-    </div>
-    {children}
-  </div>
-);
-
-function isDefaultName(name: string) {
-  return name.trim().toLowerCase() === "default";
-}
+import { Card, EmptyState, ErrorBanner, PageHeader, Spinner } from "../../../components/ui";
+import { useI18n } from "../../../i18n/context";
+import { useToast } from "../../../components/toastContext";
 
 const MAX_NAME = 120;
 
-const Categories: React.FC = () => {
-  const { data, isLoading, isError, error } = useCategoriesList();
+const Categories = () => {
+  const { t } = useI18n();
+  const toast = useToast();
+  const { data: categories = [], isLoading, error, refetch } = useCategoriesList();
   const createMut = useCreateCategory();
   const renameMut = useRenameCategory();
   const deleteMut = useDeleteCategory();
 
-  const categories = data ?? [];
-
   const [newName, setNewName] = useState("");
+  const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
+  const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
 
-  const [renameOpen, setRenameOpen] = useState(false);
-  const [renameTarget, setRenameTarget] = useState<{
-    id: string;
-    current: string;
-  } | null>(null);
-  const [renameDraft, setRenameDraft] = useState("");
+  const fail = (e: unknown) => toast.show(e instanceof Error ? e.message : t("common.error"), "error");
 
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState<{
-    id: string;
-    name: string;
-  } | null>(null);
-
-  const isSubmitting =
-    createMut.isPending || renameMut.isPending || deleteMut.isPending;
-
-  const canCreate = useMemo(() => newName.trim().length > 0, [newName]);
-
-  const onCreate = async () => {
-    if (!canCreate) return;
-    try {
-      await createMut.mutateAsync(newName.trim());
-      setNewName("");
-    } catch {
-      /* handled by mutation error surface below */
-    }
-  };
-
-  const openRename = (id: string, current: string) => {
-    if (isDefaultName(current)) return;
-    setRenameTarget({ id, current });
-    setRenameDraft(current);
-    setRenameOpen(true);
-  };
-
-  const submitRename = async () => {
-    if (!renameTarget) return;
-    const next = renameDraft.trim();
-    if (!next || next === renameTarget.current) {
-      setRenameOpen(false);
+  const create = async () => {
+    const name = newName.trim();
+    if (!name) return;
+    if (categories.some((c) => c.name.trim().toLowerCase() === name.toLowerCase())) {
+      toast.show(t("cat.exists"), "error");
       return;
     }
     try {
-      await renameMut.mutateAsync({ id: renameTarget.id, name: next });
-      setRenameOpen(false);
-      setRenameTarget(null);
-      setRenameDraft("");
-    } catch {
-      /* surfaced below */
+      await createMut.mutateAsync(name);
+      setNewName("");
+    } catch (e) {
+      fail(e);
     }
   };
 
-  const openDelete = (id: string, name: string) => {
-    if (isDefaultName(name)) return;
-    setPendingDelete({ id, name });
-    setDeleteOpen(true);
-  };
-
-  const confirmDelete = async () => {
-    if (!pendingDelete) return;
+  const rename = async () => {
+    if (!editing) return;
+    const name = editing.name.trim();
+    if (!name) return;
     try {
-      await deleteMut.mutateAsync(pendingDelete.id);
-    } finally {
-      setDeleteOpen(false);
-      setPendingDelete(null);
+      await renameMut.mutateAsync({ id: editing.id, name });
+      setEditing(null);
+    } catch (e) {
+      fail(e);
     }
   };
 
   return (
-    <div className="h-fit flex flex-col items-left">
-      <div className="text-left mb-12">
-        <h1 className="text-2xl font-semibold text-bg-main mb-1">Categories</h1>
-        <p className="text-sm text-gray-500">
-          Create, rename, or delete your product categories. The{" "}
-          <span className="font-medium">Default</span> category cannot be
-          renamed or deleted.
-        </p>
-        {isError ? (
-          <div
-            className="mt-3 inline-flex items-center gap-2 rounded bg-red-50 px-3 py-1 text-sm text-red-700"
-            role="alert"
-          >
-            <span>
-              {(error as Error)?.message || "Failed to load categories"}
-            </span>
-          </div>
-        ) : null}
-      </div>
+    <div>
+      <PageHeader title={t("cat.title")} subtitle={t("cat.subtitle")} />
+      <ErrorBanner error={error} onRetry={() => refetch()} />
 
-      <SectionCard
-        title="Manage Categories"
-        subtitle="Use categories when creating products or filtering the catalog."
-      >
-        {/* Add new */}
-        <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
-          <div className="flex-1">
-            <label htmlFor="newCategory" className="form-label">
-              New category
-            </label>
-            <input
-              id="newCategory"
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              disabled={isSubmitting}
-              className="mt-1 main-input w-full disabled:opacity-70"
-              placeholder='e.g. "Men, Women, Kids ..."'
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && canCreate) onCreate();
-              }}
-            />
-          </div>
-          <div className="pt-2 sm:pt-6">
-            <button
-              className="main-button disabled:opacity-60"
-              onClick={onCreate}
-              disabled={!canCreate || isSubmitting}
-            >
-              {createMut.isPending ? "Adding…" : "Add Category"}
-            </button>
-          </div>
-        </div>
+      <Card className="max-w-2xl">
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void create();
+          }}
+        >
+          <input
+            aria-label={t("cat.new")}
+            className="main-input flex-1"
+            maxLength={MAX_NAME}
+            placeholder={t("cat.placeholder")}
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+          />
+          <button className="main-button btn-disabled inline-flex items-center gap-1" disabled={!newName.trim() || createMut.isPending}>
+            <Plus className="h-4 w-4" /> {t("common.add")}
+          </button>
+        </form>
 
-        {/* List */}
-        <div className="list-surface">
+        <div className="mt-4">
           {isLoading ? (
-            <div className="empty-state">Loading…</div>
+            <Spinner />
           ) : categories.length === 0 ? (
-            <div className="empty-state">No categories yet.</div>
+            <EmptyState title={t("cat.none")}>{t("cat.noneHint")}</EmptyState>
           ) : (
-            categories.map((c) => {
-              const locked = isDefaultName(c.name);
-              return (
-                <div key={c.id} className="list-row">
-                  {/* Left: name */}
-                  <div className="flex items-center gap-2 min-w-0">
-                    {locked ? (
-                      <span className="inline-flex items-center gap-2">
-                        <span className="badge-muted">Default</span>
-                        <span className="font-medium truncate">{c.name}</span>
-                      </span>
-                    ) : (
-                      <span className="font-medium truncate">{c.name}</span>
-                    )}
-                  </div>
-
-                  {/* Right: actions */}
-                  <div className="flex items-center gap-2 shrink-0">
-                    {!locked ? (
-                      <button
-                        className="secondary-button disabled:opacity-60"
-                        onClick={() => openRename(c.id, c.name)}
-                        disabled={isSubmitting}
-                        title="Rename"
-                      >
-                        Rename
+            <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200">
+              {categories.map((c) => (
+                <li key={c.id} className="flex items-center gap-2 px-3 py-2">
+                  {editing?.id === c.id ? (
+                    <form
+                      className="flex flex-1 items-center gap-2"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void rename();
+                      }}
+                    >
+                      <input
+                        autoFocus
+                        aria-label={t("common.edit")}
+                        className="main-input h-9 flex-1"
+                        maxLength={MAX_NAME}
+                        value={editing.name}
+                        onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                        onKeyDown={(e) => e.key === "Escape" && setEditing(null)}
+                      />
+                      <button className="icon-button" aria-label={t("common.save")} disabled={renameMut.isPending}>
+                        <Check className="h-4 w-4" />
                       </button>
-                    ) : null}
-                    {!locked ? (
-                      <button
-                        className="px-3 py-2 text-sm rounded border hover:bg-red-50 text-red-600 border-red-200 transition disabled:opacity-60"
-                        onClick={() => openDelete(c.id, c.name)}
-                        disabled={isSubmitting}
-                        title="Delete"
-                      >
-                        Delete
+                      <button type="button" className="icon-button" aria-label={t("common.cancel")} onClick={() => setEditing(null)}>
+                        <X className="h-4 w-4" />
                       </button>
-                    ) : (
-                      <span
-                        className="text-xs text-gray-400"
-                        title="Default cannot be edited"
-                      >
-                        locked
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })
+                    </form>
+                  ) : (
+                    <>
+                      <span className="flex-1 truncate font-medium">{c.name}</span>
+                      <button className="icon-button" aria-label={t("common.edit")} onClick={() => setEditing({ id: c.id, name: c.name })}>
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button className="icon-button hover:text-rose-600" aria-label={t("common.delete")} onClick={() => setDeleting({ id: c.id, name: c.name })}>
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
           )}
         </div>
+      </Card>
 
-        {/* mutation errors */}
-        {(createMut.isError || renameMut.isError || deleteMut.isError) && (
-          <div
-            className="mt-4 inline-flex items-center gap-2 rounded bg-red-50 px-3 py-1 text-sm text-red-700"
-            role="alert"
-          >
-            <span>
-              {(createMut.error as Error)?.message ||
-                (renameMut.error as Error)?.message ||
-                (deleteMut.error as Error)?.message ||
-                "Operation failed"}
-            </span>
-          </div>
-        )}
-      </SectionCard>
-
-      {/* Rename modal */}
-      <Modal
-        open={renameOpen}
-        onClose={() => {
-          if (renameMut.isPending) return;
-          setRenameOpen(false);
-          setRenameTarget(null);
-          setRenameDraft("");
-        }}
-        title="Rename category"
-        description="Pick a clear, concise name."
-        size="sm"
-        footer={
-          <>
-            <button
-              className="secondary-button disabled:opacity-60"
-              onClick={() => {
-                if (renameMut.isPending) return;
-                setRenameOpen(false);
-                setRenameTarget(null);
-                setRenameDraft("");
-              }}
-              disabled={renameMut.isPending}
-            >
-              Cancel
-            </button>
-            <button
-              className="main-button disabled:opacity-60"
-              onClick={submitRename}
-              disabled={
-                renameMut.isPending ||
-                !renameDraft.trim() ||
-                renameDraft.trim().length > MAX_NAME
-              }
-            >
-              {renameMut.isPending ? "Saving…" : "Save"}
-            </button>
-          </>
-        }
-      >
-        <label htmlFor="renameName" className="text-sm text-gray-700">
-          Name
-        </label>
-        <input
-          id="renameName"
-          data-autofocus
-          type="text"
-          value={renameDraft}
-          onChange={(e) => setRenameDraft(e.target.value.slice(0, MAX_NAME))}
-          className="mt-1 main-input"
-          placeholder={renameTarget?.current || "New name"}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") submitRename();
-          }}
-        />
-        <div className="mt-1 text-xs text-gray-400 ml-auto text-right">
-          {renameDraft.length}/{MAX_NAME}
-        </div>
-      </Modal>
-
-      {/* Delete confirm */}
       <ConfirmDialog
-        open={deleteOpen}
-        title="Delete category?"
-        description={
-          pendingDelete
-            ? `“${pendingDelete.name}” will be removed. This action cannot be undone.`
-            : ""
-        }
-        confirmLabel="Delete"
+        open={Boolean(deleting)}
+        title={t("cat.deleteTitle", { name: deleting?.name ?? "" })}
+        description={t("cat.deleteHint")}
+        confirmLabel={t("common.delete")}
         tone="danger"
         busy={deleteMut.isPending}
-        onConfirm={confirmDelete}
-        onCancel={() => {
-          if (deleteMut.isPending) return;
-          setDeleteOpen(false);
-          setPendingDelete(null);
+        onCancel={() => setDeleting(null)}
+        onConfirm={async () => {
+          if (!deleting) return;
+          try {
+            await deleteMut.mutateAsync(deleting.id);
+          } catch (e) {
+            fail(e);
+          }
+          setDeleting(null);
         }}
       />
     </div>

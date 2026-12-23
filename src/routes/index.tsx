@@ -26,7 +26,6 @@ const StoreSettings = lazy(() => import("../pages/settings/StoreSettings"));
 const Delivery = lazy(() => import("../pages/settings/Delivery"));
 const PaymentSettings = lazy(() => import("../pages/settings/PaymentSettings"));
 const GeneralSettings = lazy(() => import("../pages/build/GeneralSettings"));
-const OutgoingEmail = lazy(() => import("../pages/build/OutGoingEmail"));
 
 // Public storefront
 const StorefrontLayout = lazy(() => import("../storefront/StorefrontLayout"));
@@ -74,7 +73,7 @@ const AppRoutes = () => (
         <Route path="settings/delivery" element={<Delivery />} />
         <Route path="settings/payments" element={<PaymentSettings />} />
         <Route path="settings/general" element={<GeneralSettings />} />
-        <Route path="settings/email" element={<OutgoingEmail />} />
+        <Route path="settings/email" element={<Navigate to="/settings/store" replace />} />
 
         {/* old paths */}
         <Route path="dashboard" element={<Navigate to="/" replace />} />

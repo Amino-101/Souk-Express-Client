@@ -12,7 +12,6 @@ import {
   Truck,
   CreditCard,
   Clock,
-  Mail,
   LogOut,
   ExternalLink,
   X,
@@ -58,7 +57,6 @@ const SideBar = ({ open, onClose }: { open: boolean; onClose: () => void }) => {
         { label: t("nav.delivery"), to: "/settings/delivery", icon: Truck },
         { label: t("nav.payments"), to: "/settings/payments", icon: CreditCard },
         { label: t("nav.general"), to: "/settings/general", icon: Clock },
-        { label: "E-mail", to: "/settings/email", icon: Mail },
       ],
     },
   ];

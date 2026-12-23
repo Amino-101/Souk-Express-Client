@@ -1,628 +1,174 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { ExternalLink } from "lucide-react";
+import clsx from "clsx";
 import useGeneralSettings from "../../hooks/useGeneralSettings";
+import { useI18n } from "../../i18n/context";
+import { useToast } from "../../components/toastContext";
+import { Card, ErrorBanner, Field, PageHeader, Spinner, Toggle } from "../../components/ui";
+import type { WorkingDays } from "../../models/GeneralSettingsModels";
 
-type Lang = "ar" | "en" | "fr";
-type Days = {
-  monday: boolean;
-  tuesday: boolean;
-  wednesday: boolean;
-  thursday: boolean;
-  friday: boolean;
-  saturday: boolean;
-  sunday: boolean;
-};
+const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
+const MAPS_EMBED_KEY = import.meta.env.VITE_GOOGLE_MAPS_EMBED_KEY;
 
-const LANGUAGE_OPTIONS: ReadonlyArray<{ value: Lang; label: string }> = [
-  { value: "ar", label: "Arabic" },
-  { value: "en", label: "English" },
-  { value: "fr", label: "French" },
+const PRESETS: { key: string; days: (typeof DAYS)[number][] }[] = [
+  { key: "hours.presetWeek", days: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] },
+  { key: "hours.presetWeekdays", days: ["monday", "tuesday", "wednesday", "thursday", "friday"] },
+  { key: "hours.presetAll", days: [...DAYS] },
 ];
 
-// Safe, typed read of Vite env
-const MAPS_EMBED_KEY: string | undefined = (() => {
-  try {
-    const meta = import.meta as unknown as {
-      env?: Record<string, string | undefined>;
-    };
-    return meta.env?.VITE_GOOGLE_MAPS_EMBED_KEY;
-  } catch {
-    return undefined;
-  }
-})();
-
-function getMapsEmbedSrc(
-  location: string | undefined
-): { kind: "embed" | "raw" | "link"; src: string } | null {
-  const value = (location ?? "").trim();
-  if (!value) return null;
-
+function mapSrc(location: string, address: string): string | null {
+  const q = (location || address).trim();
+  if (!q) return null;
+  if (/google\.[a-z.]+\/maps\/embed/i.test(q)) return q;
   if (MAPS_EMBED_KEY) {
-    return {
-      kind: "embed",
-      src: `https://www.google.com/maps/embed/v1/place?key=${encodeURIComponent(
-        MAPS_EMBED_KEY
-      )}&q=${encodeURIComponent(value)}`,
-    };
+    return `https://www.google.com/maps/embed/v1/place?key=${encodeURIComponent(MAPS_EMBED_KEY)}&q=${encodeURIComponent(q)}`;
   }
-  if (/google\.com\/maps\/embed/i.test(value)) {
-    return { kind: "raw", src: value };
-  }
-  return { kind: "link", src: value };
+  return null;
 }
 
-type SectionCardProps = {
-  title: string;
-  subtitle?: string;
-  children: React.ReactNode;
-};
-const SectionCard: React.FC<SectionCardProps> = ({
-  title,
-  subtitle,
-  children,
-}) => (
-  <div className="section-card">
-    <div>
-      <h2 className="text-xl font-semibold text-bg-main">{title}</h2>
-      {subtitle ? (
-        <p className="text-sm text-gray-500 mt-1">{subtitle}</p>
-      ) : null}
-    </div>
-    {children}
-  </div>
-);
+/** Opening hours and map location of the shop. */
+const GeneralSettings = () => {
+  const { shop, loading, error, updateShop, refresh } = useGeneralSettings();
+  const { t, lang } = useI18n();
+  const toast = useToast();
 
-const EMPTY_DAYS: Days = {
-  monday: false,
-  tuesday: false,
-  wednesday: false,
-  thursday: false,
-  friday: false,
-  saturday: false,
-  sunday: false,
-};
+  const [days, setDays] = useState<WorkingDays>({ monday: true, tuesday: true, wednesday: true, thursday: true, friday: true, saturday: true, sunday: false });
+  const [from, setFrom] = useState("09:00");
+  const [to, setTo] = useState("19:00");
+  const [is247, setIs247] = useState(false);
+  const [online, setOnline] = useState(false);
+  const [location, setLocation] = useState("");
+  const [saving, setSaving] = useState(false);
 
-const WEEKDAYS_KEYS = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-] as const;
-const WEEKEND_KEYS = ["saturday", "sunday"] as const;
-const ALL_KEYS = [...WEEKDAYS_KEYS, ...WEEKEND_KEYS] as const;
-
-const MarketplacePreferences: React.FC = () => {
-  const {
-    user,
-    loading,
-    error,
-    clearError,
-    updateMarketplaceCurrency,
-    updateMarketplaceLanguage,
-    updateWorkingHours,
-    updateIs24_7,
-    updateLocation,
-    updateIsOnline,
-    updateWorkingDays,
-  } = useGeneralSettings();
-
-  // ---------- Local form state ----------
-  const [currency, setCurrency] = useState<string>("");
-  const [language, setLanguage] = useState<Lang>("en");
-  const [fromTime, setFromTime] = useState<string>("09:00");
-  const [toTime, setToTime] = useState<string>("17:00");
-  const [is247, setIs247] = useState<boolean>(false);
-  const [location, setLocation] = useState<string>("");
-  const [online, setOnline] = useState<boolean>(false);
-  const [days, setDays] = useState<Days>(EMPTY_DAYS);
-
-  // Hydrate when user changes
   useEffect(() => {
-    setCurrency(user?.marketplaceCurrency ?? "");
-    setLanguage((user?.marketplaceLanguage as Lang | undefined) ?? "en");
-    setFromTime(user?.marketplaceWorkingHours?.from ?? "09:00");
-    setToTime(user?.marketplaceWorkingHours?.to ?? "17:00");
-    setIs247(user?.marketplaceWorks24_7 ?? false);
-    setLocation(user?.location ?? "");
-    setOnline(user?.online ?? false);
-    setDays({
-      monday: user?.marketplaceWorkingDays?.monday ?? false,
-      tuesday: user?.marketplaceWorkingDays?.tuesday ?? false,
-      wednesday: user?.marketplaceWorkingDays?.wednesday ?? false,
-      thursday: user?.marketplaceWorkingDays?.thursday ?? false,
-      friday: user?.marketplaceWorkingDays?.friday ?? false,
-      saturday: user?.marketplaceWorkingDays?.saturday ?? false,
-      sunday: user?.marketplaceWorkingDays?.sunday ?? false,
-    });
-  }, [user]);
+    if (!shop) return;
+    setDays({ ...shop.working_days });
+    setFrom(shop.working_hours?.from || "09:00");
+    setTo(shop.working_hours?.to || "19:00");
+    setIs247(shop.works_24_7);
+    setOnline(shop.online);
+    setLocation(shop.location);
+  }, [shop]);
 
-  // ---------- Dirty / pristine ----------
-  const currencyPristine = useMemo(
-    () => (user?.marketplaceCurrency ?? "") === currency.trim(),
-    [user, currency]
-  );
-  const languagePristine = useMemo(
-    () => (user?.marketplaceLanguage ?? "en") === language,
-    [user, language]
-  );
-  const hoursPristine = useMemo(() => {
-    const uFrom = user?.marketplaceWorkingHours?.from ?? "09:00";
-    const uTo = user?.marketplaceWorkingHours?.to ?? "17:00";
-    return uFrom === fromTime && uTo === toTime;
-  }, [user, fromTime, toTime]);
-  const is247Pristine = useMemo(
-    () => (user?.marketplaceWorks24_7 ?? false) === is247,
-    [user, is247]
-  );
-  const locationPristine = useMemo(
-    () => (user?.location ?? "") === location.trim(),
-    [user, location]
-  );
-  const onlinePristine = useMemo(
-    () => (user?.online ?? false) === online,
-    [user, online]
-  );
-  const daysPristine = useMemo(() => {
-    const u = user?.marketplaceWorkingDays;
-    if (!u) {
-      return ALL_KEYS.every((k) => days[k] === false);
-    }
-    return ALL_KEYS.every((k) => (u[k] ?? false) === days[k]);
-  }, [user, days]);
-
-  const somethingChanged = useMemo(() => {
-    const hoursChanged = !is247 && !hoursPristine;
-    return (
-      !currencyPristine ||
-      !languagePristine ||
-      !is247Pristine ||
-      hoursChanged ||
-      !onlinePristine ||
-      (!online && !locationPristine) ||
-      !daysPristine
-    );
-  }, [
-    is247,
-    hoursPristine,
-    currencyPristine,
-    languagePristine,
-    is247Pristine,
-    onlinePristine,
-    online,
-    locationPristine,
-    daysPristine,
-  ]);
-
-  // ---------- Map preview ----------
-  const embed = useMemo(
-    () => getMapsEmbedSrc(online ? "" : location),
-    [online, location]
+  const locale = lang === "ar" ? "ar-TN" : lang === "en" ? "en-GB" : "fr-TN";
+  const dayName = useMemo(
+    () => (d: (typeof DAYS)[number]) =>
+      new Date(2024, 0, 1 + DAYS.indexOf(d)).toLocaleDateString(locale, { weekday: "long" }),
+    [locale]
   );
 
-  // ---------- One-button save ----------
-  const [submitting, setSubmitting] = useState(false);
+  if (!shop) return loading ? <Spinner /> : <ErrorBanner error={error} onRetry={refresh} />;
 
-  const onSaveAll = useCallback(async () => {
-    if (!somethingChanged) return;
-    setSubmitting(true);
+  const noDay = !is247 && !DAYS.some((d) => days[d]);
+  const badTime = !is247 && from >= to;
+  const preview = online ? null : mapSrc(location, [shop.address, shop.city].filter(Boolean).join(", "));
+
+  const save = async () => {
+    setSaving(true);
     try {
-      if (!is247Pristine) {
-        await updateIs24_7(is247);
-      }
-      if (!is247 && !hoursPristine) {
-        await updateWorkingHours({ from: fromTime, to: toTime });
-      }
-      if (!onlinePristine) {
-        await updateIsOnline(online);
-      }
-      if (!online && !locationPristine) {
-        await updateLocation(location.trim());
-      }
-      if (!daysPristine) {
-        await updateWorkingDays({ ...days });
-      }
-      if (!languagePristine) {
-        await updateMarketplaceLanguage(language);
-      }
-      if (!currencyPristine) {
-        await updateMarketplaceCurrency(currency.trim());
-      }
+      await updateShop({
+        working_days: days,
+        working_hours: is247 ? { from: "00:00", to: "23:59" } : { from, to },
+        works_24_7: is247,
+        online,
+        location: online ? "" : location.trim(),
+      });
+      toast.show(t("common.saved"));
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : t("common.error"), "error");
     } finally {
-      setSubmitting(false);
+      setSaving(false);
     }
-  }, [
-    somethingChanged,
-    is247Pristine,
-    is247,
-    updateIs24_7,
-    hoursPristine,
-    fromTime,
-    toTime,
-    updateWorkingHours,
-    onlinePristine,
-    online,
-    updateIsOnline,
-    locationPristine,
-    location,
-    updateLocation,
-    daysPristine,
-    days,
-    updateWorkingDays,
-    languagePristine,
-    language,
-    updateMarketplaceLanguage,
-    currencyPristine,
-    currency,
-    updateMarketplaceCurrency,
-  ]);
-
-  const canSaveAll = useMemo(
-    () =>
-      !loading &&
-      !submitting &&
-      somethingChanged &&
-      currency.trim().length > 0 &&
-      (online || location.trim().length >= 0),
-    [loading, submitting, somethingChanged, currency, online, location]
-  );
-
-  // ---------- Working days helpers ----------
-  const toggleDay = (key: keyof Days) =>
-    setDays((prev) => ({ ...prev, [key]: !prev[key] }));
-
-  const setWeekdays = (checked: boolean) =>
-    setDays((prev) => {
-      const next: Days = { ...prev };
-      WEEKDAYS_KEYS.forEach((k) => {
-        next[k] = checked;
-      });
-      return next;
-    });
-
-  const setWeekend = (checked: boolean) =>
-    setDays((prev) => {
-      const next: Days = { ...prev };
-      WEEKEND_KEYS.forEach((k) => {
-        next[k] = checked;
-      });
-      return next;
-    });
-
-  const setAllDays = (checked: boolean) =>
-    setDays(() => {
-      const next: Days = { ...EMPTY_DAYS };
-      ALL_KEYS.forEach((k) => {
-        next[k] = checked;
-      });
-      return next;
-    });
+  };
 
   return (
-    <div className="h-fit flex flex-col items-left">
-      <div className="text-left mb-12">
-        <h1 className="text-2xl font-semibold text-bg-main mb-1">
-          Preferences
-        </h1>
-        <p className="text-sm text-gray-500">
-          Configure your storefront language, currency, hours, working days, and
-          location.
-        </p>
-        {error ? (
-          <div
-            className="mt-3 inline-flex items-center gap-2 rounded bg-red-50 px-3 py-1 text-sm text-red-700"
-            role="alert"
-          >
-            <span>{error}</span>
-            <button
-              onClick={clearError}
-              className="underline decoration-red-400 hover:opacity-80"
-              type="button"
-            >
-              dismiss
-            </button>
-          </div>
-        ) : null}
-      </div>
+    <div>
+      <PageHeader
+        title={t("hours.title")}
+        subtitle={t("hours.subtitle")}
+        actions={
+          <button className="main-button btn-disabled" disabled={saving || noDay || badTime} onClick={save}>
+            {saving ? t("common.saving") : t("common.save")}
+          </button>
+        }
+      />
 
-      {/* Language & Currency */}
-      <SectionCard
-        title="Language & Currency"
-        subtitle="These settings affect what customers see by default."
-      >
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-12">
-          {/* Language */}
-          <div>
-            <label htmlFor="language" className="form-label">
-              Language
-            </label>
-            <select
-              id="language"
-              value={language}
-              onChange={(e) => setLanguage(e.target.value as Lang)}
-              disabled={loading || submitting}
-              className="mt-1 main-input w-full disabled:opacity-70"
-            >
-              {LANGUAGE_OPTIONS.map((opt) => (
-                <option value={opt.value} key={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <p className="mt-1 text-xs text-gray-400">
-              Current: {user?.marketplaceLanguage?.toUpperCase() ?? "—"}
-            </p>
-          </div>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card title={t("hours.openingHours")}>
+          <div className="space-y-5">
+            <Toggle checked={is247} onChange={setIs247} label={t("hours.open247")} />
 
-          {/* Currency */}
-          <div>
-            <label htmlFor="currency" className="form-label">
-              Currency
-            </label>
-            <input
-              type="text"
-              id="currency"
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-              disabled={loading || submitting}
-              className="mt-1 main-input w-full disabled:opacity-70"
-              placeholder="e.g. USD, EUR, TND"
-            />
-            <p className="mt-1 text-xs text-gray-400">
-              Current: {user?.marketplaceCurrency ?? "—"}
-            </p>
-          </div>
-        </div>
-      </SectionCard>
-
-      {/* Working Hours & 24/7 */}
-      <div className="mt-12">
-        <SectionCard
-          title="Working Hours"
-          subtitle="Define your opening hours or set your marketplace to 24/7."
-        >
-          <div className="flex items-center gap-3">
-            <input
-              id="is247"
-              type="checkbox"
-              className="w-4 h-4"
-              checked={is247}
-              onChange={(e) => setIs247(e.target.checked)}
-              disabled={loading || submitting}
-            />
-            <label htmlFor="is247" className="text-sm text-gray-700">
-              Open 24/7
-            </label>
-          </div>
-
-          <div
-            className={`grid grid-cols-1 sm:grid-cols-2 gap-12 mt-6 ${
-              is247 ? "opacity-50" : ""
-            }`}
-          >
-            <div>
-              <label htmlFor="fromTime" className="form-label">
-                From
-              </label>
-              <input
-                type="time"
-                id="fromTime"
-                value={fromTime}
-                onChange={(e) => setFromTime(e.target.value)}
-                disabled={loading || submitting || is247}
-                className="mt-1 main-input w-full disabled:opacity-70"
-              />
-            </div>
-            <div>
-              <label htmlFor="toTime" className="form-label">
-                To
-              </label>
-              <input
-                type="time"
-                id="toTime"
-                value={toTime}
-                onChange={(e) => setToTime(e.target.value)}
-                disabled={loading || submitting || is247}
-                className="mt-1 main-input w-full disabled:opacity-70"
-              />
-            </div>
-          </div>
-        </SectionCard>
-      </div>
-
-      {/* Working Days */}
-      <div className="mt-12">
-        <SectionCard
-          title="Working Days"
-          subtitle="Choose which days your marketplace operates."
-        >
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setWeekdays(true)}
-              className="px-3 py-1 rounded border hover:bg-gray-50"
-              disabled={loading || submitting}
-            >
-              Weekdays
-            </button>
-            <button
-              type="button"
-              onClick={() => setWeekend(true)}
-              className="px-3 py-1 rounded border hover:bg-gray-50"
-              disabled={loading || submitting}
-            >
-              Weekend
-            </button>
-            <button
-              type="button"
-              onClick={() => setAllDays(true)}
-              className="px-3 py-1 rounded border hover:bg-gray-50"
-              disabled={loading || submitting}
-            >
-              All Days
-            </button>
-            <button
-              type="button"
-              onClick={() => setAllDays(false)}
-              className="px-3 py-1 rounded border hover:bg-gray-50"
-              disabled={loading || submitting}
-            >
-              Clear
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-6">
-            <label className="inline-flex items-center gap-2">
-              <input
-                type="checkbox"
-                className="w-4 h-4"
-                checked={days.monday}
-                onChange={() => toggleDay("monday")}
-                disabled={loading || submitting}
-              />
-              <span>Monday</span>
-            </label>
-            <label className="inline-flex items-center gap-2">
-              <input
-                type="checkbox"
-                className="w-4 h-4"
-                checked={days.tuesday}
-                onChange={() => toggleDay("tuesday")}
-                disabled={loading || submitting}
-              />
-              <span>Tuesday</span>
-            </label>
-            <label className="inline-flex items-center gap-2">
-              <input
-                type="checkbox"
-                className="w-4 h-4"
-                checked={days.wednesday}
-                onChange={() => toggleDay("wednesday")}
-                disabled={loading || submitting}
-              />
-              <span>Wednesday</span>
-            </label>
-            <label className="inline-flex items-center gap-2">
-              <input
-                type="checkbox"
-                className="w-4 h-4"
-                checked={days.thursday}
-                onChange={() => toggleDay("thursday")}
-                disabled={loading || submitting}
-              />
-              <span>Thursday</span>
-            </label>
-            <label className="inline-flex items-center gap-2">
-              <input
-                type="checkbox"
-                className="w-4 h-4"
-                checked={days.friday}
-                onChange={() => toggleDay("friday")}
-                disabled={loading || submitting}
-              />
-              <span>Friday</span>
-            </label>
-            <label className="inline-flex items-center gap-2">
-              <input
-                type="checkbox"
-                className="w-4 h-4"
-                checked={days.saturday}
-                onChange={() => toggleDay("saturday")}
-                disabled={loading || submitting}
-              />
-              <span>Saturday</span>
-            </label>
-            <label className="inline-flex items-center gap-2">
-              <input
-                type="checkbox"
-                className="w-4 h-4"
-                checked={days.sunday}
-                onChange={() => toggleDay("sunday")}
-                disabled={loading || submitting}
-              />
-              <span>Sunday</span>
-            </label>
-          </div>
-        </SectionCard>
-      </div>
-
-      {/* Location & Online */}
-      <div className="mt-12">
-        <SectionCard
-          title="Location"
-          subtitle="Provide an address/place name or a Google Maps link. Toggle Online-only if you have no physical location."
-        >
-          <div className="flex items-center gap-3">
-            <input
-              id="onlineOnly"
-              type="checkbox"
-              className="w-4 h-4"
-              checked={online}
-              onChange={(e) => setOnline(e.target.checked)}
-              disabled={loading || submitting}
-            />
-            <label htmlFor="onlineOnly" className="text-sm text-gray-700">
-              Online only (no physical location)
-            </label>
-          </div>
-
-          <div className={`mt-6 ${online ? "opacity-50" : ""}`}>
-            <label htmlFor="location" className="form-label">
-              Location (address or Google Maps link)
-            </label>
-            <input
-              type="text"
-              id="location"
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              disabled={loading || submitting || online}
-              className="mt-1 main-input w-full disabled:opacity-70"
-              placeholder="e.g. Avenue Habib Bourguiba, Tunis or a Google Maps URL"
-            />
-            <p className="mt-1 text-xs text-gray-400">
-              Current: {user?.location || "—"}
-            </p>
-
-            {!online && embed ? (
-              <div className="mt-6">
-                {embed.kind === "embed" || embed.kind === "raw" ? (
-                  <div className="aspect-video w-full overflow-hidden rounded-lg border">
-                    <iframe
-                      title="Location preview"
-                      src={embed.src}
-                      className="w-full h-full border-0"
-                      loading="lazy"
-                      referrerPolicy="no-referrer-when-downgrade"
-                      allowFullScreen
-                    />
+            {!is247 ? (
+              <>
+                <div>
+                  <div className="mb-2 flex flex-wrap gap-2">
+                    {PRESETS.map((p) => (
+                      <button
+                        key={p.key}
+                        type="button"
+                        className="ghost-button btn-sm border border-gray-200"
+                        onClick={() => setDays(Object.fromEntries(DAYS.map((d) => [d, p.days.includes(d)])) as WorkingDays)}
+                      >
+                        {t(p.key)}
+                      </button>
+                    ))}
                   </div>
-                ) : (
-                  <a
-                    href={embed.src}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-blue-600 underline"
-                  >
-                    Open location in Google Maps
-                  </a>
-                )}
-              </div>
+                  <div className="flex flex-wrap gap-2">
+                    {DAYS.map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        aria-pressed={days[d]}
+                        onClick={() => setDays((x) => ({ ...x, [d]: !x[d] }))}
+                        className={clsx(
+                          "rounded-full border px-3 py-1.5 text-sm capitalize",
+                          days[d] ? "border-main bg-main text-white" : "border-gray-200 bg-white text-gray-600"
+                        )}
+                      >
+                        {dayName(d)}
+                      </button>
+                    ))}
+                  </div>
+                  {noDay ? <p className="mt-2 text-sm text-rose-600">{t("hours.pickDay")}</p> : null}
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <Field label={t("hours.from")} htmlFor="from">
+                    <input id="from" type="time" className="main-input" value={from} onChange={(e) => setFrom(e.target.value)} />
+                  </Field>
+                  <Field label={t("hours.to")} htmlFor="to">
+                    <input id="to" type="time" className={`main-input ${badTime ? "border-rose-400" : ""}`} value={to} onChange={(e) => setTo(e.target.value)} />
+                  </Field>
+                </div>
+                {badTime ? <p className="text-sm text-rose-600">{t("hours.badTime")}</p> : null}
+              </>
             ) : null}
           </div>
-        </SectionCard>
-      </div>
+        </Card>
 
-      {/* Global Save */}
-      <div className="mt-12 flex justify-end">
-        <button
-          className="main-button"
-          onClick={onSaveAll}
-          disabled={!canSaveAll}
-        >
-          {submitting ? "Saving…" : "Save Changes"}
-        </button>
+        <Card title={t("hours.location")}>
+          <div className="space-y-4">
+            <Toggle checked={online} onChange={setOnline} label={t("hours.onlineOnly")} hint={t("hours.onlineHint")} />
+            {!online ? (
+              <>
+                <Field label={t("hours.mapLink")} htmlFor="loc" hint={t("hours.mapHint")}>
+                  <input id="loc" dir="ltr" className="main-input" placeholder="https://maps.app.goo.gl/…" value={location} onChange={(e) => setLocation(e.target.value)} />
+                </Field>
+                {preview ? (
+                  <iframe title="map" src={preview} className="h-64 w-full rounded-lg border border-gray-200" loading="lazy" referrerPolicy="no-referrer-when-downgrade" />
+                ) : location.trim().startsWith("http") ? (
+                  <a href={location.trim()} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm text-main hover:underline">
+                    <ExternalLink className="h-4 w-4" /> {t("hours.openMap")}
+                  </a>
+                ) : null}
+                <p className="text-xs text-gray-500">{t("hours.addressInStore")}</p>
+              </>
+            ) : null}
+          </div>
+        </Card>
       </div>
     </div>
   );
 };
 
-export default MarketplacePreferences;
+export default GeneralSettings;
