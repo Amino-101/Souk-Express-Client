@@ -215,11 +215,12 @@ export function useDeleteCustomField() {
   });
 }
 
-export function useCreateImagePresign() {
+/** Upload a product image to Supabase Storage; resolves to { url, key }. */
+export function useUploadListingImage() {
   const withAuthRetry = useWithAuthRetry();
 
   return useMutation({
-    mutationFn: (params: { contentType: string; filename?: string }) =>
-      withAuthRetry(() => listingBlueprintService.createImagePresign(params)),
+    mutationFn: (file: File) =>
+      withAuthRetry(() => listingBlueprintService.uploadImage(file)),
   });
 }

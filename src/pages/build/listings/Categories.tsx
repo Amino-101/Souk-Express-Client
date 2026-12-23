@@ -114,7 +114,7 @@ const Categories: React.FC = () => {
   };
 
   return (
-    <div className="h-fit flex flex-col items-left px-12 py-8">
+    <div className="h-fit flex flex-col items-left">
       <div className="text-left mb-12">
         <h1 className="text-2xl font-semibold text-bg-main mb-1">Categories</h1>
         <p className="text-sm text-gray-500">

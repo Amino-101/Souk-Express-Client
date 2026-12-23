@@ -1,4 +1,5 @@
-import TokenStorage from "../Authentication/TokenStorage";
+import { supabase } from "../../lib/supabase";
+import { unwrap } from "../../lib/errors";
 import type {
   Availability,
   CreateListingPayload,
@@ -8,208 +9,186 @@ import type {
   UpdateListingPayload,
 } from "../../models/ListingModels";
 
-type ApiResponse<T> = { success: boolean; message: string; data: T };
-type ErrorPayload = { message?: string; success?: boolean };
+export { ApiError } from "../../lib/errors";
 
-function isErrorPayload(x: unknown): x is ErrorPayload {
-  return typeof x === "object" && x !== null && "message" in x;
-}
-function isApiResponse<T>(x: unknown): x is ApiResponse<T> {
-  if (typeof x !== "object" || x === null) return false;
-  const o = x as Record<string, unknown>;
-  return (
-    typeof o.success === "boolean" &&
-    typeof o.message === "string" &&
-    "data" in o
-  );
+/** Database row of public.listings */
+export type ListingRow = {
+  id: string;
+  shop_id: string;
+  name: string;
+  reference: string;
+  description: string;
+  category_ids: string[];
+  images: Listing["images"];
+  price: number | string;
+  vat_rate: number | string | null;
+  stock: number | null;
+  availability: Availability;
+  discount: Listing["discount"] | null;
+  custom_fields: Listing["customFields"];
+  visible: boolean;
+  hidden_fields: string[];
+  created_at: string;
+  updated_at: string;
+};
+
+export function rowToListing(r: ListingRow): Listing {
+  return {
+    id: r.id,
+    user: r.shop_id,
+    name: r.name,
+    reference: r.reference,
+    description: r.description,
+    categories: r.category_ids ?? [],
+    images: r.images ?? [],
+    price: Number(r.price),
+    stock: r.stock,
+    vatRate: r.vat_rate === null ? null : Number(r.vat_rate),
+    availability: r.availability,
+    discount: r.discount ?? undefined,
+    customFields: r.custom_fields ?? [],
+    visible: r.visible,
+    hiddenFields: r.hidden_fields ?? [],
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
 }
 
-export class ApiError extends Error {
-  status?: number;
-  constructor(message: string, status?: number) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-  }
+/** Only the fields the database accepts, in snake_case. */
+function toRow(p: CreateListingPayload | UpdateListingPayload): Partial<ListingRow> {
+  const row: Partial<ListingRow> = {};
+  if (p.name !== undefined) row.name = p.name;
+  if (p.reference !== undefined) row.reference = p.reference ?? "";
+  if (p.description !== undefined) row.description = p.description ?? "";
+  if (p.categories !== undefined) row.category_ids = p.categories ?? [];
+  if (p.images !== undefined) row.images = p.images ?? [];
+  if (p.price !== undefined) row.price = Number(p.price) || 0;
+  if (p.stock !== undefined) row.stock = p.stock;
+  if (p.vatRate !== undefined) row.vat_rate = p.vatRate;
+  if (p.availability !== undefined) row.availability = p.availability;
+  if (p.discount !== undefined) row.discount = p.discount ?? null;
+  if (p.customFields !== undefined) row.custom_fields = p.customFields ?? [];
+  if (p.visible !== undefined) row.visible = p.visible;
+  return row;
+}
+
+/** Strip characters that would break a PostgREST or() filter. */
+function safeTerm(q: string): string {
+  return q.replace(/[,()%*\\]/g, " ").trim();
 }
 
 export class ListingsService {
-  private base: string;
+  async list(params: ListQuery = {}): Promise<ListResponse> {
+    const page = Math.max(1, params.page ?? 1);
+    const limit = Math.max(1, Math.min(100, params.limit ?? 20));
+    const from = (page - 1) * limit;
 
-  constructor(baseUrl: string) {
-    this.base = baseUrl.replace(/\/$/, "");
-  }
+    let query = supabase
+      .from("listings")
+      .select("*", { count: "exact" })
+      .order("created_at", { ascending: false })
+      .range(from, from + limit - 1);
 
-  private url(path: string) {
-    return `${this.base}${path.startsWith("/") ? "" : "/"}${path}`;
-  }
-
-  private headers(): HeadersInit {
-    const token = TokenStorage.getAccessToken();
-    return {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    };
-  }
-
-  private ensureToken() {
-    const token = TokenStorage.getAccessToken();
-    if (!token) {
-      const msg = "No access token: user is not authenticated";
-      console.error(`[listingsService] ${msg}`);
-      throw new ApiError(msg, 401);
+    const term = params.q ? safeTerm(params.q) : "";
+    if (term) {
+      query = query.or(
+        `name.ilike.%${term}%,reference.ilike.%${term}%,description.ilike.%${term}%`
+      );
     }
+    const cats = Array.isArray(params.category)
+      ? params.category
+      : params.category
+      ? [params.category]
+      : [];
+    if (cats.length) query = query.overlaps("category_ids", cats);
+    if (params.availability) query = query.eq("availability", params.availability);
+    if (typeof params.visible === "boolean") query = query.eq("visible", params.visible);
+
+    const { data, count, error } = await query;
+    const rows = unwrap({ data, error }) as ListingRow[];
+    return { items: rows.map(rowToListing), total: count ?? rows.length, page, limit };
   }
 
-  private async parseJsonSafe(res: Response): Promise<unknown | undefined> {
-    try {
-      return await res.json();
-    } catch {
-      return undefined;
-    }
+  async getOne(id: string): Promise<Listing> {
+    const row = unwrap(await supabase.from("listings").select("*").eq("id", id).single());
+    return rowToListing(row as ListingRow);
   }
 
-  private async request<T>(
-    path: string,
-    init?: Omit<RequestInit, "headers"> & { signal?: AbortSignal }
-  ): Promise<T> {
-    this.ensureToken();
-
-    const res = await fetch(this.url(path), {
-      method: "GET",
-      headers: this.headers(),
-      ...init,
-    });
-
-    if (!res.ok) {
-      const payload = await this.parseJsonSafe(res);
-      const msg =
-        (isErrorPayload(payload) && payload.message) ||
-        `Request failed (${res.status} ${res.statusText})`;
-      console.error(`[listingsService] ${msg}`);
-      throw new ApiError(msg, res.status);
-    }
-
-    const payload = await this.parseJsonSafe(res);
-    if (!isApiResponse<T>(payload)) {
-      throw new ApiError("Malformed server response");
-    }
-    if (!payload.success) {
-      throw new ApiError(payload.message || "Unknown error");
-    }
-
-    return payload.data;
+  async create(payload: CreateListingPayload): Promise<Listing> {
+    const row = unwrap(
+      await supabase.from("listings").insert(toRow(payload)).select("*").single()
+    );
+    return rowToListing(row as ListingRow);
   }
 
-  private toQuery(params?: ListQuery) {
-    if (!params) return "";
-    const q = new URLSearchParams();
-
-    if (params.q) q.set("q", params.q);
-    if (typeof params.page === "number") q.set("page", String(params.page));
-    if (typeof params.limit === "number") q.set("limit", String(params.limit));
-    if (typeof params.availability === "string")
-      q.set("availability", params.availability);
-    if (typeof params.visible === "boolean")
-      q.set("visible", String(params.visible));
-
-    if (Array.isArray(params.category)) {
-      if (params.category.length > 0)
-        q.set("category", params.category.join(","));
-    } else if (typeof params.category === "string") {
-      q.set("category", params.category);
-    }
-
-    const s = q.toString();
-    return s ? `?${s}` : "";
+  async patch(id: string, payload: UpdateListingPayload): Promise<Listing> {
+    const row = unwrap(
+      await supabase.from("listings").update(toRow(payload)).eq("id", id).select("*").single()
+    );
+    return rowToListing(row as ListingRow);
   }
 
-  // ---- Endpoints ----
-
-  /** GET /listings */
-  list(params?: ListQuery, signal?: AbortSignal) {
-    return this.request<ListResponse>(`${this.toQuery(params) || ""}`, {
-      signal,
-    });
+  async remove(id: string): Promise<Listing> {
+    const row = unwrap(
+      await supabase.from("listings").delete().eq("id", id).select("*").single()
+    );
+    return rowToListing(row as ListingRow);
   }
 
-  /** GET /listings/:id */
-  getOne(id: string, signal?: AbortSignal) {
-    return this.request<Listing>(`/${encodeURIComponent(id)}`, { signal });
+  async bulkDelete(ids: string[]): Promise<{ deleted: number }> {
+    if (!ids.length) return { deleted: 0 };
+    const rows = unwrap(await supabase.from("listings").delete().in("id", ids).select("id"));
+    return { deleted: (rows as unknown[]).length };
   }
 
-  /** POST /listings */
-  create(payload: CreateListingPayload, signal?: AbortSignal) {
-    return this.request<Listing>("/", {
-      method: "POST",
-      body: JSON.stringify(payload ?? {}),
-      signal,
-    });
+  async bulkVisibility(ids: string[], visible: boolean): Promise<{ updated: number }> {
+    if (!ids.length) return { updated: 0 };
+    const rows = unwrap(
+      await supabase.from("listings").update({ visible }).in("id", ids).select("id")
+    );
+    return { updated: (rows as unknown[]).length };
   }
 
-  /** PATCH /listings/:id */
-  patch(id: string, payload: UpdateListingPayload, signal?: AbortSignal) {
-    return this.request<Listing>(`/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      body: JSON.stringify(payload ?? {}),
-      signal,
-    });
+  async bulkAvailability(ids: string[], availability: Availability): Promise<{ updated: number }> {
+    if (!ids.length) return { updated: 0 };
+    const rows = unwrap(
+      await supabase.from("listings").update({ availability }).in("id", ids).select("id")
+    );
+    return { updated: (rows as unknown[]).length };
   }
 
-  /** DELETE /listings/:id */
-  remove(id: string, signal?: AbortSignal) {
-    return this.request<Listing>(`/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-      signal,
-    });
-  }
-
-  /** POST /listings/bulk/delete */
-  bulkDelete(ids: string[], signal?: AbortSignal) {
-    return this.request<{ deleted: number }>("/bulk/delete", {
-      method: "POST",
-      body: JSON.stringify({ ids }),
-      signal,
-    });
-  }
-
-  /** POST /listings/bulk/visibility */
-  bulkVisibility(ids: string[], visible: boolean, signal?: AbortSignal) {
-    return this.request<{ updated: number }>("/bulk/visibility", {
-      method: "POST",
-      body: JSON.stringify({ ids, visible }),
-      signal,
-    });
-  }
-
-  /** POST /listings/bulk/availability */
-  bulkAvailability(
-    ids: string[],
-    availability: Availability,
-    signal?: AbortSignal
-  ) {
-    return this.request<{ updated: number }>("/bulk/availability", {
-      method: "POST",
-      body: JSON.stringify({ ids, availability }),
-      signal,
-    });
-  }
-
-  /** POST /listings/bulk/categories */
-  bulkCategories(
+  async bulkCategories(
     ids: string[],
     categories: string[],
-    mode: "set" | "add" | "remove" = "set",
-    signal?: AbortSignal
-  ) {
-    return this.request<{ updated: number }>("/bulk/categories", {
-      method: "POST",
-      body: JSON.stringify({ ids, categories, mode }),
-      signal,
-    });
+    mode: "set" | "add" | "remove" = "set"
+  ): Promise<{ updated: number }> {
+    if (!ids.length) return { updated: 0 };
+    if (mode === "set") {
+      const rows = unwrap(
+        await supabase.from("listings").update({ category_ids: categories }).in("id", ids).select("id")
+      );
+      return { updated: (rows as unknown[]).length };
+    }
+
+    const current = unwrap(
+      await supabase.from("listings").select("id, category_ids").in("id", ids)
+    ) as { id: string; category_ids: string[] }[];
+
+    let updated = 0;
+    for (const r of current) {
+      const set = new Set(r.category_ids ?? []);
+      for (const c of categories) {
+        if (mode === "add") set.add(c);
+        else set.delete(c);
+      }
+      unwrap(
+        await supabase.from("listings").update({ category_ids: [...set] }).eq("id", r.id).select("id")
+      );
+      updated++;
+    }
+    return { updated };
   }
 }
 
-/** Singleton (same base as blueprint) */
-const listingsService = new ListingsService("http://localhost:3000/listings");
+const listingsService = new ListingsService();
 export default listingsService;

@@ -74,14 +74,6 @@ export type PatchHiddenBody =
   | { set: HideableField[] }
   | { add?: HideableField[]; remove?: HideableField[] };
 
-export type ImagePresign = {
-  url: string;
-  fields: Record<string, string>;
-  key: string;
-  contentType: string;
-  expiresIn: number;
-  prefix?: string;
-};
 
 export class BlueprintModel {
   static readonly AVAILABILITY: Availability[] = [

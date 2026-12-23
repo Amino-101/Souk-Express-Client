@@ -12,7 +12,7 @@ const ProtectedRoute = ({ children }: Props) => {
 
   if (auth.loading) {
     // You can show a loader or blank screen while auth state initializes
-    return <div>Loading...</div>;
+    return <div className="flex min-h-screen items-center justify-center text-gray-400">…</div>;
   }
 
   if (!auth.isAuthenticated) {

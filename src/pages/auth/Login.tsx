@@ -1,11 +1,16 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import Logo from "../../assets/logo.svg";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
+import { useI18n } from "../../i18n/context";
+import { Field } from "../../components/ui";
+import { ApiError } from "../../lib/errors";
 
 const Login = () => {
-  const { login } = useAuth(); // From AuthContext
+  const { login } = useAuth();
+  const { t } = useI18n();
   const navigate = useNavigate();
+  const location = useLocation();
+  const notice = (location.state as { notice?: string } | null)?.notice;
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -16,97 +21,47 @@ const Login = () => {
     e.preventDefault();
     setError("");
     setLoading(true);
-
     try {
-      await login({ email, password }); // Uses AuthContext + AuthService
-      navigate("/dashboard"); // Redirect after login
-    } catch (err: unknown) {
-      console.error("Login error:", err);
-      setError("Failed to login. Please check your credentials.");
+      await login({ email, password });
+      navigate("/", { replace: true });
+    } catch (err) {
+      const msg = err instanceof ApiError && err.code === "invalid_credentials" ? t("auth.badCredentials") : err instanceof Error ? err.message : t("common.error");
+      setError(msg);
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-gray-100 flex items-center justify-center px-4">
-      <div className="w-full max-w-md bg-white p-8 rounded-lg shadow-lg">
-        {/* Logo */}
-        <div className="mb-6 text-center">
-          <img src={Logo} alt="logo" className="mx-auto h-10" />
-        </div>
+    <>
+      <h2 className="mb-6 text-center text-xl font-semibold text-title">{t("auth.loginTitle")}</h2>
+      {notice ? <p className="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-800">{notice}</p> : null}
+      {error ? <p className="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p> : null}
 
-        {/* Heading */}
-        <h2 className="text-xl font-semibold text-center mb-6 text-bg-main">
-          Sign in to your account
-        </h2>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Field label={t("common.email")} htmlFor="email">
+          <input id="email" type="email" autoComplete="email" required className="main-input" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <Field label={t("auth.password")} htmlFor="password">
+          <input id="password" type="password" autoComplete="current-password" required className="main-input" value={password} onChange={(e) => setPassword(e.target.value)} />
+        </Field>
+        <button type="submit" disabled={loading} className="main-button btn-disabled w-full py-2.5">
+          {loading ? t("common.loading") : t("auth.login")}
+        </button>
+      </form>
 
-        {/* Error Message */}
-        {error && (
-          <p className="text-red-500 text-sm mb-4 text-center">{error}</p>
-        )}
-
-        {/* Form */}
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Email */}
-          <div>
-            <label
-              htmlFor="email"
-              className="block text-sm font-medium text-gray-600"
-            >
-              Email
-            </label>
-            <input
-              type="email"
-              id="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              className="mt-1 main-input"
-            />
-          </div>
-
-          {/* Password */}
-          <div>
-            <label
-              htmlFor="password"
-              className="block text-sm font-medium text-gray-600"
-            >
-              Password
-            </label>
-            <input
-              type="password"
-              id="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              className="mt-1 main-input"
-            />
-          </div>
-
-          {/* Login Button */}
-          <div>
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-primary text-white py-2 px-4 rounded-md hover:bg-primary-dark transition disabled:opacity-50"
-            >
-              {loading ? "Logging in..." : "Login"}
-            </button>
-          </div>
-        </form>
-
-        {/* Links */}
-        <div className="flex justify-between items-center mt-4 text-sm">
-          <Link to="/forgot-password" className="text-main hover:underline">
-            Forgot password?
+      <div className="mt-5 flex items-center justify-between text-sm">
+        <Link to="/forgot-password" className="text-main hover:underline">
+          {t("auth.forgot")}
+        </Link>
+        <span className="text-gray-500">
+          {t("auth.noAccount")}{" "}
+          <Link to="/register" className="font-medium text-main hover:underline">
+            {t("auth.register")}
           </Link>
-          <Link to="/register" className="text-main hover:underline">
-            Register
-          </Link>
-        </div>
+        </span>
       </div>
-    </div>
+    </>
   );
 };
 

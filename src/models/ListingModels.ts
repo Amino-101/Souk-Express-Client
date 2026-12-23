@@ -35,6 +35,10 @@ export type Listing = {
   categories: ObjectId[];
   images: ListingImage[];
   price: number;
+  /** null: stock not tracked */
+  stock?: number | null;
+  /** null: shop default VAT rate */
+  vatRate?: number | null;
   availability: Availability;
   discount?: Discount;
   customFields: CustomField[];

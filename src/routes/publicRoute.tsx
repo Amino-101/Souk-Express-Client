@@ -10,7 +10,7 @@ const PublicRoute = ({ children }: Props) => {
   const auth = useAuth();
 
   if (auth.loading) {
-    return <div>Loading...</div>;
+    return <div className="flex min-h-screen items-center justify-center text-gray-400">…</div>;
   }
 
   // If user is logged in, redirect to dashboard or home page

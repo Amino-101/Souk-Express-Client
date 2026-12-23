@@ -1,208 +1,205 @@
-import TokenStorage from "../Authentication/TokenStorage";
+import { supabase } from "../../lib/supabase";
+import { ApiError, unwrap } from "../../lib/errors";
+import shopService from "../Shop/shopService";
 import type {
   ListingBlueprint,
   EffectiveFieldsPayload,
   PatchHiddenBody,
   DefaultCustomField,
-  ImagePresign,
+  HideableField,
+  EffectiveCustomField,
 } from "../../models/BlueprintModels";
+import { BlueprintModel } from "../../models/BlueprintModels";
 
-type ApiResponse<T> = { success: boolean; message: string; data: T };
-type ErrorPayload = { message?: string; success?: boolean };
+export { ApiError } from "../../lib/errors";
 
-function isErrorPayload(x: unknown): x is ErrorPayload {
-  return typeof x === "object" && x !== null && "message" in x;
+type BlueprintRow = {
+  shop_id: string;
+  hidden_fields: HideableField[];
+  default_availability: ListingBlueprint["defaultAvailability"];
+  allow_discounts: boolean;
+  default_custom_fields: DefaultCustomField[];
+  field_order: string[];
+  created_at: string;
+  updated_at: string;
+};
+
+function rowToBlueprint(r: BlueprintRow): ListingBlueprint {
+  return {
+    id: r.shop_id,
+    user: r.shop_id,
+    hiddenFields: r.hidden_fields ?? [],
+    defaultAvailability: r.default_availability,
+    allowDiscounts: r.allow_discounts,
+    defaultCustomFields: r.default_custom_fields ?? [],
+    fieldOrder: r.field_order ?? [],
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
 }
-function isApiResponse<T>(x: unknown): x is ApiResponse<T> {
-  if (typeof x !== "object" || x === null) return false;
-  const o = x as Record<string, unknown>;
-  return (
-    typeof o.success === "boolean" &&
-    typeof o.message === "string" &&
-    "data" in o
-  );
-}
 
-export class ApiError extends Error {
-  status?: number;
-  constructor(message: string, status?: number) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
+const REQUIRED_CORE_FIELDS = ["name", "reference", "visible"];
+
+function validateCustomFields(fields: DefaultCustomField[]) {
+  const keys = fields.map((f) => f.key.trim());
+  if (new Set(keys).size !== keys.length) {
+    throw new ApiError("Custom field keys must be unique.");
+  }
+  for (const f of fields) {
+    const key = f.key;
+    if (!BlueprintModel.isDefaultCustomField(f)) {
+      throw new ApiError(`Custom field "${key}" is not valid.`);
+    }
   }
 }
 
 export class ListingBlueprintService {
-  private base: string;
-
-  constructor(baseUrl: string) {
-    this.base = baseUrl.replace(/\/$/, "");
+  async get(): Promise<ListingBlueprint> {
+    const row = unwrap(
+      await supabase.from("listing_blueprints").select("*").maybeSingle()
+    ) as BlueprintRow | null;
+    if (row) return rowToBlueprint(row);
+    const shop = await shopService.getMine();
+    return BlueprintModel.emptyBlueprint(shop.id);
   }
 
-  private url(path: string) {
-    return `${this.base}${path.startsWith("/") ? "" : "/"}${path}`;
-  }
-
-  private headers(): HeadersInit {
-    const token = TokenStorage.getAccessToken();
-    return {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    };
-  }
-
-  private ensureToken() {
-    const token = TokenStorage.getAccessToken();
-    if (!token) {
-      const msg = "No access token: user is not authenticated";
-      console.error(`[listingBlueprintService] ${msg}`);
-      throw new ApiError(msg, 401);
-    }
-  }
-
-  private async parseJsonSafe(res: Response): Promise<unknown | undefined> {
-    try {
-      return await res.json();
-    } catch {
-      return undefined;
-    }
-  }
-
-  private async request<T>(
-    path: string,
-    init?: Omit<RequestInit, "headers"> & { signal?: AbortSignal }
-  ): Promise<T> {
-    this.ensureToken();
-
-    const res = await fetch(this.url(path), {
-      method: "GET",
-      headers: this.headers(),
-      ...init,
-    });
-
-    if (!res.ok) {
-      const payload = await this.parseJsonSafe(res);
-      const msg =
-        (isErrorPayload(payload) && payload.message) ||
-        `Request failed (${res.status} ${res.statusText})`;
-      console.error(`[listingBlueprintService] ${msg}`);
-      throw new ApiError(msg, res.status);
-    }
-
-    const payload = await this.parseJsonSafe(res);
-    if (!isApiResponse<T>(payload)) {
-      throw new ApiError("Malformed server response");
-    }
-    if (!payload.success) {
-      throw new ApiError(payload.message || "Unknown error");
-    }
-
-    return payload.data;
-  }
-
-  /** ---- Endpoints ---- */
-
-  /** GET /listings/blueprint */
-  get(signal?: AbortSignal) {
-    return this.request<ListingBlueprint>("/blueprint", { signal });
-  }
-
-  /** PUT /listings/blueprint */
-  upsert(
+  async upsert(
     payload: Partial<
       Pick<
         ListingBlueprint,
-        | "hiddenFields"
-        | "defaultAvailability"
-        | "allowDiscounts"
-        | "defaultCustomFields"
-        | "fieldOrder"
+        "hiddenFields" | "defaultAvailability" | "allowDiscounts" | "defaultCustomFields" | "fieldOrder"
       >
-    >,
-    signal?: AbortSignal
-  ) {
-    return this.request<ListingBlueprint>("/blueprint", {
-      method: "PUT",
-      body: JSON.stringify(payload ?? {}),
-      signal,
-    });
+    >
+  ): Promise<ListingBlueprint> {
+    const shop = await shopService.getMine();
+    const row: Partial<BlueprintRow> = { shop_id: shop.id };
+    if (payload.hiddenFields) {
+      row.hidden_fields = payload.hiddenFields.filter((f) => BlueprintModel.isHideableField(f));
+    }
+    if (payload.defaultAvailability) row.default_availability = payload.defaultAvailability;
+    if (typeof payload.allowDiscounts === "boolean") row.allow_discounts = payload.allowDiscounts;
+    if (payload.defaultCustomFields) {
+      validateCustomFields(payload.defaultCustomFields);
+      row.default_custom_fields = payload.defaultCustomFields;
+    }
+    if (payload.fieldOrder) row.field_order = payload.fieldOrder;
+
+    const saved = unwrap(
+      await supabase.from("listing_blueprints").upsert(row).select("*").single()
+    ) as BlueprintRow;
+    return rowToBlueprint(saved);
   }
 
-  /** DELETE /listings/blueprint  (resets to empty/default blueprint) */
-  reset(signal?: AbortSignal) {
-    return this.request<{ reset: true }>("/blueprint", {
-      method: "DELETE",
-      signal,
+  async reset(): Promise<{ reset: true }> {
+    await this.upsert({
+      hiddenFields: [],
+      defaultAvailability: "available",
+      allowDiscounts: true,
+      defaultCustomFields: [],
+      fieldOrder: [],
     });
+    return { reset: true };
   }
 
-  /** GET /listings/blueprint/effective (for building dynamic form) */
-  getEffective(signal?: AbortSignal) {
-    return this.request<EffectiveFieldsPayload>("/blueprint/effective", {
-      signal,
-    });
+  /** Fields to show in the product form, in order, with defaults. */
+  async getEffective(): Promise<EffectiveFieldsPayload> {
+    const bp = await this.get();
+    const allCore = [...REQUIRED_CORE_FIELDS, ...BlueprintModel.HIDEABLE_FIELDS];
+    const hidden = new Set<string>(bp.hiddenFields ?? []);
+
+    const visibleCoreFields = allCore.filter((f) => !hidden.has(f));
+    const hiddenCoreFields = allCore.filter((f) => hidden.has(f));
+
+    const customFields: EffectiveCustomField[] = (bp.defaultCustomFields ?? []).map((f) => ({
+      key: f.key,
+      type: f.type,
+      value: f.defaultValue ?? null,
+      unit: f.unit || "",
+      options: f.options || [],
+      scope: f.scope || "product",
+      required: Boolean(f.required),
+    }));
+
+    const desired = bp.fieldOrder ?? [];
+    const coreSet = new Set(allCore);
+    const customKeys = customFields.map((c) => `custom:${c.key}`);
+    const customSet = new Set(customKeys);
+
+    const fieldOrderResolved = [
+      ...desired.filter((t) => (coreSet.has(t) && !hidden.has(t)) || customSet.has(t)),
+      ...visibleCoreFields.filter((f) => !desired.includes(f)),
+      ...customKeys.filter((t) => !desired.includes(t)),
+    ].filter((t) => t !== "customFields");
+
+    return {
+      visibleCoreFields,
+      hiddenCoreFields,
+      customFields,
+      fieldOrderResolved,
+      formDefaults: {
+        name: "",
+        reference: "",
+        visible: true,
+        description: "",
+        categories: [],
+        images: [],
+        price: 0,
+        availability: bp.defaultAvailability || "available",
+        discount: undefined,
+        customFields,
+        hiddenFields: [...hidden] as HideableField[],
+      },
+      blueprint: bp,
+    };
   }
 
-  /** PATCH /listings/blueprint/hidden */
-  patchHidden(body: PatchHiddenBody, signal?: AbortSignal) {
-    return this.request<ListingBlueprint>("/blueprint/hidden", {
-      method: "PATCH",
-      body: JSON.stringify(body),
-      signal,
-    });
+  async patchHidden(body: PatchHiddenBody): Promise<ListingBlueprint> {
+    const bp = await this.get();
+    let next = new Set<HideableField>(bp.hiddenFields ?? []);
+    if ("set" in body) {
+      next = new Set(body.set.filter((f) => BlueprintModel.isHideableField(f)));
+    } else {
+      for (const f of body.add ?? []) if (BlueprintModel.isHideableField(f)) next.add(f);
+      for (const f of body.remove ?? []) next.delete(f);
+    }
+    return this.upsert({ hiddenFields: [...next] });
   }
 
-  /** POST /listings/blueprint/custom-fields (create or upsert by key) */
-  createCustomField(field: DefaultCustomField, signal?: AbortSignal) {
-    return this.request<ListingBlueprint>("/blueprint/custom-fields", {
-      method: "POST",
-      body: JSON.stringify(field),
-      signal,
-    });
+  async createCustomField(field: DefaultCustomField): Promise<ListingBlueprint> {
+    if (!field?.key?.trim() || !field.type) throw new ApiError("Key and type are required.");
+    const bp = await this.get();
+    const arr = [...(bp.defaultCustomFields ?? [])];
+    const idx = arr.findIndex((f) => f.key === field.key);
+    if (idx >= 0) arr[idx] = { ...arr[idx], ...field };
+    else arr.push(field);
+    return this.upsert({ defaultCustomFields: arr });
   }
 
-  /** PATCH /listings/blueprint/custom-fields/:key */
-  updateCustomField(
+  async updateCustomField(
     key: string,
-    patch: Partial<DefaultCustomField> & { key?: never },
-    signal?: AbortSignal
-  ) {
-    return this.request<ListingBlueprint>(
-      `/blueprint/custom-fields/${encodeURIComponent(key)}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify(patch ?? {}),
-        signal,
-      }
-    );
+    patch: Partial<DefaultCustomField> & { key?: never }
+  ): Promise<ListingBlueprint> {
+    const bp = await this.get();
+    const arr = [...(bp.defaultCustomFields ?? [])];
+    const idx = arr.findIndex((f) => f.key === key);
+    if (idx < 0) throw new ApiError("Custom field not found.", 404);
+    arr[idx] = { ...arr[idx], ...patch, key };
+    return this.upsert({ defaultCustomFields: arr });
   }
 
-  /** DELETE /listings/blueprint/custom-fields/:key */
-  deleteCustomField(key: string, signal?: AbortSignal) {
-    return this.request<ListingBlueprint>(
-      `/blueprint/custom-fields/${encodeURIComponent(key)}`,
-      {
-        method: "DELETE",
-        signal,
-      }
-    );
-  }
-
-  /** POST /listings/images/presign  (S3 presigned POST for direct upload) */
-  createImagePresign(
-    params: { contentType: string; filename?: string },
-    signal?: AbortSignal
-  ) {
-    return this.request<ImagePresign>("/images/presign", {
-      method: "POST",
-      body: JSON.stringify(params),
-      signal,
+  async deleteCustomField(key: string): Promise<ListingBlueprint> {
+    const bp = await this.get();
+    return this.upsert({
+      defaultCustomFields: (bp.defaultCustomFields ?? []).filter((f) => f.key !== key),
+      fieldOrder: (bp.fieldOrder ?? []).filter((t) => t !== `custom:${key}`),
     });
+  }
+
+  /** Upload a product image to Supabase Storage. */
+  uploadImage(file: File) {
+    return shopService.uploadImage(file, "listings");
   }
 }
 
-/** Singleton */
-const listingBlueprintService = new ListingBlueprintService(
-  "http://localhost:3000/listings"
-);
+const listingBlueprintService = new ListingBlueprintService();
 export default listingBlueprintService;

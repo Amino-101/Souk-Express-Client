@@ -1,19 +1,22 @@
-import React, { useState, useEffect, type ReactNode } from "react";
-import AuthService from "../services/Authentication/authService";
-import tokenStorage from "../services/Authentication/TokenStorage";
-import type { AuthState } from "../models/AuthContextModels";
-import { jwtDecode } from "jwt-decode";
+import React, { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { Session } from "@supabase/supabase-js";
+import { supabase } from "../lib/supabase";
+import { ApiError } from "../lib/errors";
+import { queryClient } from "../lib/reactQueryClient";
+import type { AuthContextType, AuthState } from "../models/AuthContextModels";
+import type { LoginRequest, SignupRequest } from "../models/AuthModels";
 import { AuthContext } from "./AuthContext";
 
-interface JwtPayload {
-  id: string;
-  email: string;
-  exp: number;
+function stateFrom(session: Session | null): AuthState {
+  const u = session?.user;
+  return {
+    isAuthenticated: Boolean(u),
+    loading: false,
+    user: u ? { id: u.id, email: u.email ?? "" } : null,
+  };
 }
 
-export const AuthProvider: React.FC<{ children: ReactNode }> = ({
-  children,
-}) => {
+export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [state, setState] = useState<AuthState>({
     isAuthenticated: false,
     loading: true,
@@ -21,73 +24,58 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
   });
 
   useEffect(() => {
-    const token = tokenStorage.getAccessToken();
-    if (token) {
-      try {
-        const decoded = jwtDecode<JwtPayload>(token);
-        if (decoded.exp * 1000 > Date.now()) {
-          setState({
-            isAuthenticated: true,
-            loading: false,
-            user: { email: decoded.email, id: decoded.id },
-          });
-        } else {
-          tokenStorage.clearTokens();
-          setState((prev) => ({ ...prev, loading: false }));
-        }
-      } catch {
-        tokenStorage.clearTokens();
-        setState((prev) => ({ ...prev, loading: false }));
-      }
-    } else {
-      setState((prev) => ({ ...prev, loading: false }));
-    }
+    let mounted = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (mounted) setState(stateFrom(data.session));
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      setState(stateFrom(session));
+      if (event === "SIGNED_OUT") queryClient.clear();
+    });
+    return () => {
+      mounted = false;
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
-  const login = async (data: { email: string; password: string }) => {
-    const res = await AuthService.login(data);
-    tokenStorage.setTokens(res.accessToken, res.refreshToken);
+  const login = useCallback(async ({ email, password }: LoginRequest) => {
+    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    if (error) throw new ApiError(error.message, error.status, error.code);
+  }, []);
 
-    const decoded = jwtDecode<JwtPayload>(res.accessToken);
-    setState({
-      isAuthenticated: true,
-      loading: false,
-      user: { email: decoded.email, id: decoded.id },
+  const signUp = useCallback(async ({ email, password, shopName }: SignupRequest) => {
+    const { data, error } = await supabase.auth.signUp({
+      email: email.trim(),
+      password,
+      options: {
+        data: { shop_name: shopName?.trim() || undefined },
+        emailRedirectTo: `${window.location.origin}/login`,
+      },
     });
-  };
+    if (error) throw new ApiError(error.message, error.status, error.code);
+    return { signedIn: Boolean(data.session) };
+  }, []);
 
-  const signUp = async (data: { email: string; password: string }) => {
-    await AuthService.signUp(data);
-    await login(data);
-  };
+  const logout = useCallback(async () => {
+    await supabase.auth.signOut();
+  }, []);
 
-  const refreshAccessToken = async () => {
-    const refreshToken = tokenStorage.getRefreshToken();
-    if (!refreshToken) throw new Error("No refresh token available");
-    const res = await AuthService.refreshToken({ refreshToken });
-    tokenStorage.setTokens(res.accessToken, refreshToken);
+  const resetPassword = useCallback(async (email: string) => {
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: `${window.location.origin}/reset-password`,
+    });
+    if (error) throw new ApiError(error.message, error.status, error.code);
+  }, []);
 
-    const decoded = jwtDecode<JwtPayload>(res.accessToken);
-    setState((prev) => ({
-      ...prev,
-      user: { email: decoded.email, id: decoded.id },
-    }));
-  };
+  const refreshAccessToken = useCallback(async () => {
+    const { error } = await supabase.auth.refreshSession();
+    if (error) throw new ApiError(error.message, 401);
+  }, []);
 
-  const logout = async () => {
-    const refreshToken = tokenStorage.getRefreshToken();
-    if (refreshToken) {
-      await AuthService.logout({ refreshToken });
-    }
-    tokenStorage.clearTokens();
-    setState({ isAuthenticated: false, loading: false, user: null });
-  };
-
-  return (
-    <AuthContext.Provider
-      value={{ ...state, login, signUp, logout, refreshAccessToken }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const value: AuthContextType = useMemo(
+    () => ({ ...state, login, signUp, logout, resetPassword, refreshAccessToken }),
+    [state, login, signUp, logout, resetPassword, refreshAccessToken]
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

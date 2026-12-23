@@ -5,14 +5,19 @@ import type {
   WorkingDays,
   MailingInfo,
 } from "../models/GeneralSettingsModels";
+import type { Shop, ShopPatch } from "../models/ShopModels";
 
 export type GeneralSettingsContextValue = {
+  /** The owner's shop (full row). */
+  shop: Shop | null;
+  /** Same data in the shape the older settings pages use. */
   user: User | null;
   loading: boolean;
   error: string | null;
 
   refresh: () => Promise<void>;
   clearError: () => void;
+  updateShop: (patch: ShopPatch) => Promise<Shop>;
 
   updateMarketplaceName: (marketplaceName: string) => Promise<void>;
   updateMarketplaceCurrency: (marketplaceCurrency: string) => Promise<void>;

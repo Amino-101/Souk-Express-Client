@@ -1,198 +1,94 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import ProtectedRoute from "./protectedRoute";
-import PublicRoute from "./publicRoute"; // new wrapper for public routes
+import PublicRoute from "./publicRoute";
+import { Spinner } from "../components/ui";
 
-// Layouts
 import MainLayout from "../layouts/MainLayout";
 import AuthLayout from "../layouts/AuthLayout";
 
-// Auth Pages
 import Login from "../pages/auth/Login";
 import Register from "../pages/auth/Register";
-
-// Manage Pages
-import Dashboard from "../pages/manage/Dashboard";
-import Listings from "../pages/manage/Listings";
-import Orders from "../pages/manage/Orders";
-import Services from "../pages/manage/Services";
-import Facturation from "../pages/manage/Facturation";
-import Reviews from "../pages/manage/Reviews";
-import SocialMediaCampaigns from "../pages/manage/SocialMediaCampaigns";
-
-// Build Pages
-import GeneralSettings from "../pages/build/GeneralSettings";
-import Marketplace from "../pages/build/MarketPlace";
-import OutgoingEmail from "../pages/build/OutGoingEmail";
-
-// Content Pages and subpages
-import ContentPages from "../pages/build/content/contentPages/LandingPage";
-import LandingPage from "../pages/build/content/contentPages/LandingPage";
-import AboutPage from "../pages/build/content/contentPages/About";
-import ListingPage from "../pages/build/content/contentPages/Listings";
-import ListingDetailsPage from "../pages/build/content/contentPages/ListingDetails";
-import PrivacyPolicy from "../pages/build/content/contentPages/PrivacyPolicy";
-import TermsOfService from "../pages/build/content/contentPages/TermsOfService";
-import CartPage from "../pages/build/content/contentPages/Cart";
-
-import NavBar from "../pages/build/content/NavBar";
-import Footer from "../pages/build/content/Footer";
-import MarketPlaceTexts from "../pages/build/content/MarketPlaceTexts";
-import EmailTexts from "../pages/build/content/EmailTexts";
-
-// Design
-import Branding from "../pages/build/design/Branding";
-
-// Organization Members
-import OrganizationMembers from "../pages/build/members/OrganizationMembers";
-
-// Listings (build)
-import Categories from "../pages/build/listings/Categories";
-import Fields from "../pages/build/listings/Fields";
-import Filters from "../pages/build/listings/Filters";
-
-// Transactions & Monetization
-import Transactions from "../pages/build/transactions/Transactions";
-import Monetization from "../pages/build/monetization/Monetization";
-import CodePromo from "../pages/build/monetization/CodePromo";
-
-// Integrations
-import Payments from "../pages/build/integrations/Payments";
-import Analytics from "../pages/build/integrations/Analytics";
-import GoogleSearchConsole from "../pages/build/integrations/GoogleSearchConsole";
-import EmailNotifications from "../pages/build/integrations/EmailNotifications";
-
-// Other general pages
-import FAQ from "../pages/FAQ";
-import ContactSupport from "../pages/ContactSupport";
-import ManageSubscription from "../pages/ManageSubscription";
+import ForgotPassword from "../pages/auth/ForgotPassword";
+import ResetPassword from "../pages/auth/ResetPassword";
 import NotFound from "../pages/NotFound";
 
+// Back office pages are split from the storefront bundle
+const Dashboard = lazy(() => import("../pages/manage/Dashboard"));
+const Orders = lazy(() => import("../pages/manage/Orders"));
+const Facturation = lazy(() => import("../pages/manage/Facturation"));
+const InvoiceView = lazy(() => import("../pages/manage/InvoiceView"));
+const Listings = lazy(() => import("../pages/manage/Listings"));
+const Categories = lazy(() => import("../pages/build/listings/Categories"));
+const Fields = lazy(() => import("../pages/build/listings/Fields"));
+const CodePromo = lazy(() => import("../pages/build/monetization/CodePromo"));
+const StoreSettings = lazy(() => import("../pages/settings/StoreSettings"));
+const Delivery = lazy(() => import("../pages/settings/Delivery"));
+const PaymentSettings = lazy(() => import("../pages/settings/PaymentSettings"));
+const GeneralSettings = lazy(() => import("../pages/build/GeneralSettings"));
+const OutgoingEmail = lazy(() => import("../pages/build/OutGoingEmail"));
+
+// Public storefront
+const StorefrontLayout = lazy(() => import("../storefront/StorefrontLayout"));
+const StoreHome = lazy(() => import("../storefront/StoreHome"));
+const ProductPage = lazy(() => import("../storefront/ProductPage"));
+const CartCheckout = lazy(() => import("../storefront/CartCheckout"));
+const OrderReceipt = lazy(() => import("../storefront/OrderReceipt"));
+
+const Loading = () => (
+  <div className="flex min-h-[40vh] items-center justify-center">
+    <Spinner className="h-6 w-6 text-gray-400" />
+  </div>
+);
+
 const AppRoutes = () => (
-  <Routes>
-    {/* Public routes wrapped with PublicRoute */}
-    <Route element={<AuthLayout />}>
-      <Route
-        path="/login"
-        element={
-          <PublicRoute>
-            <Login />
-          </PublicRoute>
-        }
-      />
-      <Route
-        path="/register"
-        element={
-          <PublicRoute>
-            <Register />
-          </PublicRoute>
-        }
-      />
-    </Route>
+  <Suspense fallback={<Loading />}>
+    <Routes>
+      {/* Public storefront: /s/<shop-slug> */}
+      <Route path="/s/:slug" element={<StorefrontLayout />}>
+        <Route index element={<StoreHome />} />
+        <Route path="p/:id" element={<ProductPage />} />
+        <Route path="cart" element={<CartCheckout />} />
+        <Route path="order/:orderId" element={<OrderReceipt />} />
+      </Route>
 
-    {/* Protected routes wrapped with ProtectedRoute */}
-    <Route
-      path="/"
-      element={
-        <ProtectedRoute>
-          <MainLayout />
-        </ProtectedRoute>
-      }
-    >
-      {/* Dashboard / Home */}
-      <Route index element={<Dashboard />} />
+      {/* Auth */}
+      <Route element={<AuthLayout />}>
+        <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
+        <Route path="/register" element={<PublicRoute><Register /></PublicRoute>} />
+        <Route path="/forgot-password" element={<PublicRoute><ForgotPassword /></PublicRoute>} />
+        <Route path="/reset-password" element={<ResetPassword />} />
+      </Route>
 
-      {/* Manage */}
-      <Route path="manage/listings" element={<Listings />} />
-      <Route path="manage/orders" element={<Orders />} />
-      <Route path="manage/services" element={<Services />} />
-      <Route path="manage/facturation" element={<Facturation />} />
-      <Route path="manage/reviews" element={<Reviews />} />
-      <Route
-        path="manage/social-media-campaigns"
-        element={<SocialMediaCampaigns />}
-      />
+      {/* Back office */}
+      <Route path="/" element={<ProtectedRoute><MainLayout /></ProtectedRoute>}>
+        <Route index element={<Dashboard />} />
+        <Route path="orders" element={<Orders />} />
+        <Route path="invoices" element={<Facturation />} />
+        <Route path="invoices/:id" element={<InvoiceView />} />
+        <Route path="products" element={<Listings />} />
+        <Route path="catalog/categories" element={<Categories />} />
+        <Route path="catalog/fields" element={<Fields />} />
+        <Route path="marketing/promo-codes" element={<CodePromo />} />
+        <Route path="settings/store" element={<StoreSettings />} />
+        <Route path="settings/delivery" element={<Delivery />} />
+        <Route path="settings/payments" element={<PaymentSettings />} />
+        <Route path="settings/general" element={<GeneralSettings />} />
+        <Route path="settings/email" element={<OutgoingEmail />} />
 
-      {/* Build */}
-      <Route path="build/general-settings" element={<GeneralSettings />} />
-      <Route path="build/marketplace" element={<Marketplace />} />
-      <Route path="build/outgoing-email" element={<OutgoingEmail />} />
+        {/* old paths */}
+        <Route path="dashboard" element={<Navigate to="/" replace />} />
+        <Route path="manage/listings" element={<Navigate to="/products" replace />} />
+        <Route path="manage/orders" element={<Navigate to="/orders" replace />} />
+        <Route path="manage/facturation" element={<Navigate to="/invoices" replace />} />
+        <Route path="build/general-settings" element={<Navigate to="/settings/general" replace />} />
+        <Route path="build/listings/categories" element={<Navigate to="/catalog/categories" replace />} />
+        <Route path="build/listings/fields" element={<Navigate to="/catalog/fields" replace />} />
 
-      {/* Content & subpages */}
-      <Route path="build/content/pages" element={<ContentPages />} />
-      <Route path="build/content/pages/landing" element={<LandingPage />} />
-      <Route path="build/content/pages/about" element={<AboutPage />} />
-      <Route path="build/content/pages/listings" element={<ListingPage />} />
-      <Route
-        path="build/content/pages/listing-details"
-        element={<ListingDetailsPage />}
-      />
-      <Route
-        path="build/content/pages/privacy-policy"
-        element={<PrivacyPolicy />}
-      />
-      <Route
-        path="build/content/pages/terms-of-service"
-        element={<TermsOfService />}
-      />
-      <Route path="build/content/pages/cart" element={<CartPage />} />
-
-      <Route path="build/content/navbar" element={<NavBar />} />
-      <Route path="build/content/footer" element={<Footer />} />
-      <Route
-        path="build/content/marketplace-texts"
-        element={<MarketPlaceTexts />}
-      />
-      <Route path="build/content/email-texts" element={<EmailTexts />} />
-
-      {/* Design */}
-      <Route path="build/design/branding" element={<Branding />} />
-
-      {/* Organization Members */}
-      <Route
-        path="build/members/organization"
-        element={<OrganizationMembers />}
-      />
-
-      {/* Listings (build) */}
-      <Route path="build/listings/categories" element={<Categories />} />
-      <Route path="build/listings/fields" element={<Fields />} />
-      <Route path="build/listings/filters" element={<Filters />} />
-
-      {/* Transactions & Monetization */}
-      <Route
-        path="build/transactions/minimum-size"
-        element={<Transactions />}
-      />
-      <Route
-        path="build/monetization/customize-fees"
-        element={<Monetization />}
-      />
-      <Route path="build/monetization/code-promo" element={<CodePromo />} />
-
-      {/* Integrations */}
-      <Route path="build/integrations/payments" element={<Payments />} />
-      <Route path="build/integrations/analytics" element={<Analytics />} />
-      <Route
-        path="build/integrations/google-search-console"
-        element={<GoogleSearchConsole />}
-      />
-      <Route
-        path="build/integrations/email-notifications"
-        element={<EmailNotifications />}
-      />
-
-      {/* General */}
-      <Route path="faq" element={<FAQ />} />
-      <Route path="contact-support" element={<ContactSupport />} />
-      <Route path="manage-subscription" element={<ManageSubscription />} />
-
-      {/* Logout redirects to login */}
-      <Route path="logout" element={<Navigate to="/login" replace />} />
-    </Route>
-
-    {/* Fallback for unknown routes */}
-    <Route path="*" element={<NotFound />} />
-  </Routes>
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
+  </Suspense>
 );
 
 export default AppRoutes;

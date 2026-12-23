@@ -10,6 +10,9 @@ import {
 } from "../../hooks/useListings";
 import { useEffectiveBlueprint } from "../../hooks/useListingBlueprint";
 import { useCategoriesList } from "../../hooks/useCategories";
+import { ImageUploader } from "../../components/ImageUploader";
+import { useMoney } from "../../hooks/useMoney";
+import { parseMoney } from "../../lib/money";
 import type { Category } from "../../services/Categories/categoriesService";
 
 import type {
@@ -24,23 +27,12 @@ import type {
    Small helpers
    ================================ */
 
-const isObjectId = (s: string): boolean => /^[0-9a-fA-F]{24}$/.test(s);
-const onlyObjectIds = (arr: unknown): string[] =>
+const isUuid = (s: string): boolean =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+const onlyIds = (arr: unknown): string[] =>
   Array.isArray(arr)
-    ? arr.filter((x): x is string => typeof x === "string" && isObjectId(x))
+    ? arr.filter((x): x is string => typeof x === "string" && isUuid(x))
     : [];
-
-function toImageLines(v: unknown): string {
-  const imgs = Array.isArray(v) ? (v as ListingImage[]) : [];
-  return imgs.map((i) => i.url).join("\n");
-}
-function fromImageLines(s: string): ListingImage[] {
-  return s
-    .split("\n")
-    .map((x) => x.trim())
-    .filter(Boolean)
-    .map((url, i) => ({ url, sort: i }));
-}
 
 /* ================================
    Shared UI atoms
@@ -315,12 +307,13 @@ const DynamicField: React.FC<DynamicFieldProps> = ({
         return (
           <div className="col-span-1">
             <label className="form-label" htmlFor={token}>
-              {label} *
+              {label} {token === "name" ? "*" : ""}
             </label>
             <input
               id={token}
               className="mt-1 main-input h-9 w-full"
               value={typeof value === "string" ? value : ""}
+              placeholder={token === "reference" ? "Auto" : undefined}
               onChange={(e) => onChange(e.target.value)}
             />
           </div>
@@ -402,14 +395,12 @@ const DynamicField: React.FC<DynamicFieldProps> = ({
             <label className="form-label" htmlFor="images">
               {label}
             </label>
-            <textarea
-              id="images"
-              className="mt-1 main-input w-full"
-              rows={3}
-              placeholder="One image URL per line"
-              value={toImageLines(value)}
-              onChange={(e) => onChange(fromImageLines(e.target.value))}
-            />
+            <div className="mt-1">
+              <ImageUploader
+                value={Array.isArray(value) ? (value as ListingImage[]) : []}
+                onChange={(imgs) => onChange(imgs)}
+              />
+            </div>
           </div>
         );
 
@@ -425,14 +416,14 @@ const DynamicField: React.FC<DynamicFieldProps> = ({
         return (
           <div className="col-span-1">
             <label className="form-label" htmlFor="price">
-              {label}
+              {label} (DT)
             </label>
             <input
               id="price"
               className="mt-1 main-input h-9 w-full"
               inputMode="decimal"
               type="text"
-              placeholder="e.g. 19.99"
+              placeholder="ex. 12,500"
               value={inputValue}
               onChange={(e) => onChange(e.target.value)}
             />
@@ -765,11 +756,17 @@ const EditorModal: React.FC<EditorModalProps> = ({
 
   const defaults = eff?.formDefaults || {};
   const [draft, setDraft] = useState<CreateListingPayload>({});
+  const [stockText, setStockText] = useState("");
+  const [formError, setFormError] = useState("");
 
   useEffect(() => {
     if (open) {
       const start: CreateListingPayload = { ...defaults, ...(initial ?? {}) };
       setDraft(start);
+      setStockText(
+        initial?.stock === null || initial?.stock === undefined ? "" : String(initial.stock)
+      );
+      setFormError("");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -793,11 +790,13 @@ const EditorModal: React.FC<EditorModalProps> = ({
 
     // required fields
     const name = (next.name as unknown as string) || "";
-    const reference = (next.reference as unknown as string) || "";
-    if (!name.trim() || !reference.trim()) return;
+    if (!name.trim()) {
+      setFormError("Name is required.");
+      return;
+    }
 
     // categories
-    next.categories = onlyObjectIds(next.categories);
+    next.categories = onlyIds(next.categories);
 
     // ---- price: convert from string buffer (once) ----
     const buildPayload = (): CreateListingPayload => {
@@ -806,11 +805,7 @@ const EditorModal: React.FC<EditorModalProps> = ({
 
       if (typeof price === "string") {
         const t = price.trim();
-        if (t !== "") {
-          const n = Number(t);
-          if (Number.isFinite(n)) priceNum = n;
-          else priceNum = 0;
-        }
+        if (t !== "") priceNum = parseMoney(t) ?? 0;
       } else if (typeof price === "number") {
         priceNum = price;
       }
@@ -831,12 +826,25 @@ const EditorModal: React.FC<EditorModalProps> = ({
       payload.availability = "available";
     }
 
-    if (mode === "create") {
-      await createM.mutateAsync(payload);
-    } else if (mode === "edit" && initial?.id) {
-      await updateM.mutateAsync({ id: initial.id, patch: payload });
+    // stock: empty = not tracked
+    const st = stockText.trim();
+    if (st !== "" && !/^\d+$/.test(st)) {
+      setFormError("Stock must be a whole number.");
+      return;
     }
-    onClose();
+    payload.stock = st === "" ? null : parseInt(st, 10);
+
+    setFormError("");
+    try {
+      if (mode === "create") {
+        await createM.mutateAsync(payload);
+      } else if (mode === "edit" && initial?.id) {
+        await updateM.mutateAsync({ id: initial.id, patch: payload });
+      }
+      onClose();
+    } catch (e) {
+      setFormError(e instanceof Error ? e.message : "Save failed");
+    }
   };
 
   return (
@@ -872,7 +880,12 @@ const EditorModal: React.FC<EditorModalProps> = ({
       ) : (
         <FieldErrorBoundary>
           {/* comfy, scrollable body */}
-          <div className="max-h-[70vh] overflow-y-auto pr-1">
+          <div className="max-h-[70vh] overflow-y-auto pe-1">
+            {formError ? (
+              <p className="mb-4 rounded bg-rose-50 px-3 py-2 text-sm text-rose-700">
+                {formError}
+              </p>
+            ) : null}
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {tokens.map((t, idx) => {
                 const val = t.startsWith("custom:")
@@ -896,6 +909,20 @@ const EditorModal: React.FC<EditorModalProps> = ({
                   />
                 );
               })}
+              <div className="col-span-1">
+                <label className="form-label" htmlFor="stock">
+                  Stock
+                </label>
+                <input
+                  id="stock"
+                  className="mt-1 main-input h-9 w-full"
+                  inputMode="numeric"
+                  placeholder="—"
+                  value={stockText}
+                  onChange={(e) => setStockText(e.target.value)}
+                />
+                <p className="form-hint">Leave empty if you don't count stock.</p>
+              </div>
             </div>
           </div>
         </FieldErrorBoundary>
@@ -909,6 +936,7 @@ const EditorModal: React.FC<EditorModalProps> = ({
    ================================ */
 
 const Listings: React.FC = () => {
+  const money = useMoney();
   const { data: categories = [], isLoading: catLoading } = useCategoriesList();
 
   const [formQ, setFormQ] = useState("");
@@ -1007,7 +1035,7 @@ const Listings: React.FC = () => {
     }));
 
   return (
-    <div className="h-fit flex flex-col items-left px-12 py-8">
+    <div className="h-fit flex flex-col items-left">
       {/* Header */}
       <div className="text-left mb-8">
         <h1 className="text-2xl font-semibold text-bg-main mb-1">Listings</h1>
@@ -1162,6 +1190,15 @@ const Listings: React.FC = () => {
                         onChange={() => toggleSelect(row.id)}
                         onClick={(e) => e.stopPropagation()}
                       />
+                      {row.images?.[0]?.url ? (
+                        <img
+                          src={row.images[0].url}
+                          alt=""
+                          className="h-12 w-12 shrink-0 rounded-md object-cover"
+                        />
+                      ) : (
+                        <div className="h-12 w-12 shrink-0 rounded-md bg-gray-100" />
+                      )}
                       <div className="min-w-0">
                         <div className="font-medium truncate">
                           {row.name}{" "}
@@ -1172,14 +1209,19 @@ const Listings: React.FC = () => {
                         <div className="text-xs text-gray-500 flex flex-wrap gap-x-3 gap-y-1 mt-1">
                           <span>{row.visible ? "Visible" : "Hidden"}</span>
                           <span>{AVAILABILITY_FRIENDLY[row.availability]}</span>
-                          <span>Price: {row.price}</span>
+                          <span>{money(row.price)}</span>
+                          {row.stock !== null && row.stock !== undefined ? (
+                            <span className={row.stock === 0 ? "text-rose-600" : row.stock <= 3 ? "text-amber-600" : ""}>
+                              Stock: {row.stock}
+                            </span>
+                          ) : null}
                           {row.categories?.length ? (
                             <span>Categories: {row.categories.length}</span>
                           ) : null}
                         </div>
                       </div>
                     </div>
-                    <div className="text-sm text-gray-500">
+                    <div className="hidden text-sm text-gray-500 sm:block">
                       Updated {new Date(row.updatedAt).toLocaleString()}
                     </div>
                   </div>
