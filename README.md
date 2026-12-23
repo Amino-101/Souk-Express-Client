@@ -86,4 +86,4 @@ Security is enforced in the database by row level security: a shop owner can onl
 
 ## Status
 
-Personal project. Some older settings screens (categories, product fields, general settings, outgoing email) are still in English only.
+Personal project. Tested end to end against a local Supabase (see the server README: `npm run test:smoke`). Not yet exercised with real Konnect sandbox keys or real outgoing auth emails.
