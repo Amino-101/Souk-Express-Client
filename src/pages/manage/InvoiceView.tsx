@@ -96,7 +96,7 @@ const InvoiceView = () => {
         </table>
 
         <div className="mt-6 flex flex-col justify-between gap-6 sm:flex-row">
-          <table className="text-xs sm:w-1/2">
+          <table className="h-fit self-start text-xs sm:w-1/2">
             <thead>
               <tr className="text-gray-500">
                 <th className="py-1 text-start">{t("inv.rate")}</th>

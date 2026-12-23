@@ -1,3 +1,4 @@
+import { myShopId } from "./currentShop";
 import { supabase } from "../../lib/supabase";
 import { unwrap } from "../../lib/errors";
 import type { DeliveryZone, PromoCode } from "../../models/ShopModels";
@@ -5,7 +6,7 @@ import type { DeliveryZone, PromoCode } from "../../models/ShopModels";
 export const deliveryService = {
   async list(): Promise<DeliveryZone[]> {
     const rows = unwrap(
-      await supabase.from("delivery_zones").select("*")
+      await supabase.from("delivery_zones").select("*").eq("shop_id", await myShopId())
     ) as DeliveryZone[];
     return rows.map((z) => ({
       ...z,

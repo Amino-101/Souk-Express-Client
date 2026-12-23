@@ -77,7 +77,7 @@ const SideBar = ({ open, onClose }: { open: boolean; onClose: () => void }) => {
       <aside
         className={clsx(
           "no-print fixed inset-y-0 start-0 z-40 flex w-64 flex-col bg-bg-main text-secondary-text transition-transform lg:static lg:translate-x-0",
-          open ? "translate-x-0" : "ltr:-translate-x-full rtl:translate-x-full"
+          open ? "translate-x-0" : "ltr:-translate-x-full rtl:translate-x-full lg:ltr:translate-x-0 lg:rtl:translate-x-0"
         )}
         aria-label={t("nav.menu")}
       >

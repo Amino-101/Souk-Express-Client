@@ -246,7 +246,7 @@ export function ProductForm({ open, onClose, editing }: { open: boolean; onClose
             <section className="rounded-lg border border-gray-200 p-4">
               <div className="form-label mb-3">{t("fld.core.discount")}</div>
               <div className="grid gap-3 sm:grid-cols-4">
-                <select aria-label={t("promo.type")} className="main-input" value={form.discountType} onChange={(e) => set("discountType", e.target.value as Form["discountType"])}>
+                <select aria-label={t("promo.type")} className={clsx("main-input", !form.discountType && "sm:col-span-2")} value={form.discountType} onChange={(e) => set("discountType", e.target.value as Form["discountType"])}>
                   <option value="">{t("prod.noDiscount")}</option>
                   <option value="PERCENT">{t("promo.percent")} (%)</option>
                   <option value="AMOUNT">{t("promo.amount")} (DT)</option>

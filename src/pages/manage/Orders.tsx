@@ -45,7 +45,7 @@ function useDateFmt() {
   const { lang } = useI18n();
   const locale = lang === "ar" ? "ar-TN" : lang === "en" ? "en-GB" : "fr-TN";
   return (iso: string) =>
-    new Date(iso).toLocaleString(locale, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+    new Date(iso).toLocaleString(locale, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
 function exportCsv(orders: Order[]) {

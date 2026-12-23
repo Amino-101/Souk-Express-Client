@@ -1,3 +1,4 @@
+import { myShopId } from "../Shop/currentShop";
 import { supabase } from "../../lib/supabase";
 import { unwrap } from "../../lib/errors";
 
@@ -8,7 +9,7 @@ export type Category = { id: string; name: string };
 export class CategoriesService {
   async list(): Promise<Category[]> {
     return unwrap(
-      await supabase.from("categories").select("id, name").order("sort").order("name")
+      await supabase.from("categories").select("id, name").eq("shop_id", await myShopId()).order("sort").order("name")
     ) as Category[];
   }
 

@@ -1,3 +1,4 @@
+import { myShopId } from "../Shop/currentShop";
 import { supabase } from "../../lib/supabase";
 import { unwrap } from "../../lib/errors";
 import type {
@@ -86,6 +87,7 @@ export class ListingsService {
     let query = supabase
       .from("listings")
       .select("*", { count: "exact" })
+      .eq("shop_id", await myShopId())
       .order("created_at", { ascending: false })
       .range(from, from + limit - 1);
 

@@ -28,7 +28,7 @@
 /* =========================
    App UI Utilities
    ========================= */
-@layer utilities {
+@layer components {
   /* Cards & Sections */
   .section-card {
     @apply w-full h-full bg-white rounded-lg shadow-sm flex flex-col gap-8 py-10 px-12;
